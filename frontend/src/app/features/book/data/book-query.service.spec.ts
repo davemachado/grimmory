@@ -2,7 +2,7 @@ import {HttpErrorResponse} from '@angular/common/http';
 import {HttpTestingController} from '@angular/common/http/testing';
 import {Injectable, inject} from '@angular/core';
 import {TestBed} from '@angular/core/testing';
-import {injectInfiniteQuery, QueryClient} from '@tanstack/angular-query-experimental';
+import {injectInfiniteQuery, QueryClient} from '@tanstack/angular-query';
 import {afterEach, beforeEach, describe, expect, expectTypeOf, it, vi} from 'vitest';
 
 import {API_CONFIG} from '../../../core/config/api-config';
@@ -257,6 +257,17 @@ describe('BookQueryService', () => {
 
   it('keys an infinite query by its normalized parameters alone so the cache is shared', () => {
     expect(service.infinitePage(PARAMS).queryKey).toEqual(service.infinitePage(PARAMS).queryKey);
+  });
+
+  it('keys and requests infinitePage with optional pageParams', async () => {
+    const collapsed = service.infinitePage(PARAMS, {collapse_series: 'true'});
+    expect(collapsed.queryKey).not.toEqual(service.infinitePage(PARAMS).queryKey);
+
+    const resultPromise = queryClient.fetchInfiniteQuery(collapsed);
+    http.expectOne(
+      `${API_CONFIG.BASE_URL}/api/v1/books/page?query=dune&facet=genre:Science%20Fiction&sort=title&size=20&collapse_series=true`,
+    ).flush(page([1]));
+    await resultPromise;
   });
 
   it('fetches full book detail with the description flag', async () => {

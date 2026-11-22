@@ -4,7 +4,7 @@ import {ComponentFixture, TestBed} from '@angular/core/testing';
 import {By} from '@angular/platform-browser';
 import {Router, provideRouter} from '@angular/router';
 import {RouterTestingHarness} from '@angular/router/testing';
-import {QueryClient} from '@tanstack/angular-query-experimental';
+import {QueryClient} from '@tanstack/angular-query';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 
 import {API_CONFIG} from '../../../core/config/api-config';
@@ -41,13 +41,18 @@ class TestRouteComponent {}
 
 function bookPage(ids: number[], totalElements = ids.length, links: BrowseLink[] = []) {
   return {
-    content: ids.map(id => ({id, libraryId: 1, libraryName: 'Library'})),
+    content: ids.map(book),
     page: {number: 0, size: 60, totalElements, totalPages: Math.ceil(totalElements / 60)},
     links,
   };
 }
 
+function book(id: number): BookSummary {
+  return {id, libraryId: 1, libraryName: 'Library'};
+}
+
 interface PageHarness {
+  detailLineFor(book: BookSummary): string | null;
   page: {
     setSortTerms(terms: readonly BookSortTerm[]): void;
     searchDraft: {set(value: string): void};
@@ -307,6 +312,30 @@ describe('BookBrowsePageComponent', () => {
     await flushQueryAsync();
   });
 
+  it('keeps None on a library with a default card detail instead of falling back to the default', async () => {
+    currentUser.set(userFixture({}, 5, {cardDetail: 'addedOn'}));
+    const routerHarness = await routeTo('/library/3/books');
+    flushFacetRegistry();
+    http.expectOne(candidate => candidate.url === PAGE_URL).flush(bookPage([1], 1));
+    await flushQueryAsync();
+    const pageElement = routerHarness.routeDebugElement!;
+    const libraryPage = pageElement.componentInstance as PageHarness;
+    const dated = {...book(1), addedOn: '2026-02-14T10:00:00Z'};
+    expect(libraryPage.detailLineFor(dated)).toContain('2026');
+
+    pageElement.query(By.css('app-book-browse-toolbar')).componentInstance.cardDetail.set(null);
+    expect(libraryPage.detailLineFor(dated)).toBeNull();
+
+    const saved = updateUserSetting.mock.calls.at(-1)![2];
+    expect(saved.overrides).toEqual([expect.objectContaining({
+      entityType: 'LIBRARY',
+      entityId: 3,
+      preferences: expect.objectContaining({cardDetail: null}),
+    })]);
+    currentUser.set({...userFixture({}, 5), userSettings: {entityViewPreferences: saved}});
+    expect(libraryPage.detailLineFor(dated)).toBeNull();
+  });
+
   it('ignores reselecting the active sort and flips only the primary term on a direction toggle', async () => {
     fixture = TestBed.createComponent(BookBrowsePageComponent);
     await TestBed.inject(Router).navigate([], {queryParams: {sort: 'pageCount'}});
@@ -323,15 +352,14 @@ describe('BookBrowsePageComponent', () => {
     http.expectNone(candidate => candidate.url === PAGE_URL);
 
     await TestBed.inject(Router).navigate([], {queryParams: {sort: '-title,pageCount'}});
-    await fixture.whenStable();
+    await flushQueryAsync(1);
     http.expectOne(request =>
       request.url === PAGE_URL && request.params.get('sort') === '-title,pageCount',
     ).flush(bookPage([1], 1));
     await flushQueryAsync();
 
     (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>('button[aria-label="Sort Ascending"]')!.click();
-    await fixture.whenStable();
-    await flushQueryAsync(1);
+    await flushQueryAsync();
     http.expectOne(request =>
       request.url === PAGE_URL && request.params.get('sort') === 'title,pageCount',
     ).flush(bookPage([1], 1));
